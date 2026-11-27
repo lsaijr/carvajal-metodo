@@ -98,8 +98,59 @@ if CLOUDINARY_CLOUD_NAME:
         secure     = True
     )
 
-# ── Jobs en memoria ───────────────────────────────────────────
-jobs = {}  # jobId -> {'status': ..., 'msg': ..., 'html_url': ...}
+# ── Estado de los trabajos ────────────────────────────────────
+# Se guarda en archivos y no en memoria: en InMotion (Passenger) la app puede
+# correr en varios procesos y el que responde /status no siempre es el que
+# generó el plan. jobId -> {'status': ..., 'msg': ..., 'html_url': ...}
+class _JobStore:
+    def __init__(self, carpeta):
+        self.carpeta = carpeta
+        os.makedirs(carpeta, exist_ok=True)
+
+    def _ruta(self, job_id):
+        limpio = re.sub(r'[^A-Za-z0-9_-]', '', str(job_id))[:80] or '_'
+        return os.path.join(self.carpeta, limpio + '.json')
+
+    def __setitem__(self, job_id, valor):
+        ruta = self._ruta(job_id)
+        tmp = f'{ruta}.{os.getpid()}.tmp'
+        with open(tmp, 'w', encoding='utf-8') as f:
+            json.dump(valor, f, ensure_ascii=False, default=str)
+        os.replace(tmp, ruta)
+
+    def get(self, job_id, default=None):
+        try:
+            with open(self._ruta(job_id), encoding='utf-8') as f:
+                return json.load(f)
+        except (OSError, ValueError):
+            return default
+
+    def __getitem__(self, job_id):
+        valor = self.get(job_id)
+        if valor is None:
+            raise KeyError(job_id)
+        return valor
+
+    def __contains__(self, job_id):
+        return os.path.exists(self._ruta(job_id))
+
+    def actualizar(self, job_id, **campos):
+        valor = self.get(job_id, {})
+        valor.update(campos)
+        self[job_id] = valor
+
+    def limpiar_viejos(self, horas=48):
+        limite = _time.time() - horas * 3600
+        try:
+            for nombre in os.listdir(self.carpeta):
+                ruta = os.path.join(self.carpeta, nombre)
+                if os.path.getmtime(ruta) < limite:
+                    os.unlink(ruta)
+        except OSError:
+            pass
+
+jobs = _JobStore(os.environ.get('JOBS_DIR', os.path.join('/tmp', 'carvajal_jobs')))
+jobs.limpiar_viejos()
 
 # ── Fallback de créditos Claude ────────────────────────────────
 # Lista thread-safe: se llena cuando Claude devuelve 400 sin créditos.
@@ -605,7 +656,7 @@ def guardar_borrador(job_id):
     url = subir_borrador_cloudinary(html, job_id)
     # Actualizar nombre en jobs si existe
     if job_id in jobs:
-        jobs[job_id]['borrador_actualizado'] = True
+        jobs.actualizar(job_id, borrador_actualizado=True)
     return jsonify({'ok': True, 'url': url or ''})
 
 
@@ -3600,9 +3651,10 @@ def generar_plan_ia(d, job_id=None, modelo='claude', session_id=None):
 
     def actualizar(msg, pct=None):
         if job_id and job_id in jobs:
-            jobs[job_id]['msg'] = msg
             if pct is not None:
-                jobs[job_id]['pct'] = pct
+                jobs.actualizar(job_id, msg=msg, pct=pct)
+            else:
+                jobs.actualizar(job_id, msg=msg)
 
     def guardar_progreso(parcial):
         """Guarda el JSON parcial acumulado en Cloudinary si hay session_id."""
