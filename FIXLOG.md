@@ -695,3 +695,22 @@ Ver detalle exhaustivo (tabla por sección: id HTML, variable en `_mapear_formul
 ---
 
 *Documento generado el 19 de junio de 2026.*
+
+## 2026-11-27 — Prueba en InMotion (Passenger): NO migrado
+
+Se montó la app en InMotion (`~/metodo-app`, Python 3.12, `passenger_wsgi.py`, rama local `inmotion-jobs-archivo` 67f961d con el estado de los trabajos en archivos). La prueba de punta a punta con `MAIL_TEST_ONLY` falló: Passenger apaga el proceso tras ~5 min sin peticiones y mata el hilo `worker`, así que el plan se quedó en la sección 2/3. También `reporte_sessions` y `reset_tokens` viven en memoria y se perderían en cada apagado. Para migrar: lanzar `worker` en un proceso aparte (doble fork + setsid) cuando corra en Passenger, y pasar esas sesiones a JWT o archivos. Mientras tanto Método sigue en Railway y el DNS de `metodo` no se tocó.
+
+## 2026-11-29 — InMotion: plan en proceso aparte (WORKER_MODE=process)
+
+- `_lanzar_worker`: con `WORKER_MODE=process` el plan corre en `run_job.py`, lanzado con `start_new_session=True` (setsid). Sin la variable (Railway) sigue en hilo.
+- `reset_tokens` y `reporte_sessions` ya no viven en memoria: JWT firmados (el de reset incluye huella del hash de la contraseña → uso único).
+- Prueba en InMotion: job 1e365ed6cebf403e completo (correo 2 enviado, modo prueba). Job 6b448c0abd8945bd: se detuvo la app (`cloudlinux-selector stop`) en la sección 1 y el proceso siguió vivo hasta la sección 2; falló por JSON inválido de Claude en la llamada 2 (problema aparte, no del hosting). Log de cada job en `jobs/<id>.log`.
+- Mismo día: si Claude devuelve JSON mal armado, `_llamar_claude` repite la llamada hasta 2 veces; si el plan falla igual, el worker ahora manda el correo de error con botón "Regenerar" (antes no avisaba). Probado con simulación en el servidor y con job real 903c900601624f94: app detenida a mitad del plan, plan completo y correo enviado.
+
+## 2026-11-29 — Migración de metodo.centrocarvajal.com a InMotion
+
+- DNS `metodo`: CNAME u00ndo8v.up.railway.app → A 198.46.91.168 (proxy). Volver atrás: restaurar el CNAME en Cloudflare (Railway sigue encendido).
+- Quitado `MAIL_TEST_ONLY` en la app de InMotion: los correos van a la clínica.
+- Cron de visita cada 5 min a https://metodo.centrocarvajal.com/.
+- Caché nginx de InMotion: cacheaba `/status` (el formulario se quedaba en "Procesando...") y páginas del panel. Se puso `pass_all: true` y `cache_honor_cc: true` en `~/.imh/nginx/metodocc_*.yml` (respaldo `~/metodo_nginx_backup.yml`). Tardó ~45 min en aplicarse (se aplicó tras `uapi SSL start_autossl_check`); mientras tanto el DNS volvió a Railway.
+- Código: `after_request` manda `Cache-Control: no-store` (salvo /static/) y todas las consultas a `/status` llevan `&t=Date.now()` y `cache:'no-store'`.

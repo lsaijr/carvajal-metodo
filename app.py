@@ -12,6 +12,14 @@ import zipfile, re, html as htmllib
 
 app = Flask(__name__)
 
+
+@app.after_request
+def _sin_cache(resp):
+    # nginx de InMotion cachea respuestas por defecto; /status y las páginas dinámicas no deben cachearse
+    if not request.path.startswith('/static/'):
+        resp.headers['Cache-Control'] = 'no-store, no-cache, must-revalidate, max-age=0'
+    return resp
+
 # ── Config desde variables de entorno ────────────────────────
 CLAUDE_KEY  = os.environ.get('CLAUDE_KEY', '')
 GEMINI_KEY  = os.environ.get('GEMINI_KEY', '')
@@ -76,14 +84,54 @@ def _jwt_decode(tok):
         print(f'[auth] JWT inválido: {e}')
         return None
 
-# ── Reset tokens temporales — {token: {'email': str, 'expires': timestamp}}
-reset_tokens = {}
+# ── Reset tokens — JWT firmado (no en memoria: en InMotion/Passenger hay varios
+# procesos y se reinician). Incluye un trozo del hash actual de la contraseña, así
+# el link deja de servir en cuanto la contraseña cambia (uso único).
 RESET_DURATION = 3600  # 1 hora
 
+def _reset_huella(hash_pwd):
+    return hashlib.sha256((hash_pwd or '').encode()).hexdigest()[:16]
+
+def _reset_token_crear(email, hash_pwd):
+    now = datetime.now(timezone.utc)
+    payload = {'sub': email, 'type': 'cv_reset', 'h': _reset_huella(hash_pwd),
+               'iat': now, 'exp': now + timedelta(seconds=RESET_DURATION)}
+    return jwt.encode(payload, JWT_SECRET, algorithm='HS256')
+
+def _reset_token_email(tok):
+    """Devuelve el email si el token es válido y la contraseña no cambió; si no, None."""
+    if not tok:
+        return None
+    try:
+        payload = jwt.decode(tok, JWT_SECRET, algorithms=['HS256'], options={'require': ['exp']})
+    except Exception:
+        return None
+    if payload.get('type') != 'cv_reset':
+        return None
+    email = payload.get('sub', '')
+    usuario = _cargar_usuarios().get(email)
+    if not usuario or payload.get('h') != _reset_huella(usuario.get('hash')):
+        return None
+    return email
+
 # ── Reportes — acceso protegido solo con contraseña ───────────────────────
-reporte_sessions = {}
 REPORTE_SESSION_DURATION = 8 * 3600  # 8 horas
 REPORTE_PASSWORD = os.environ.get('ADMIN_PASSWORD', 'reportes2026')
+
+def _reporte_token_crear():
+    now = datetime.now(timezone.utc)
+    return jwt.encode({'type': 'cv_reporte', 'iat': now,
+                       'exp': now + timedelta(seconds=REPORTE_SESSION_DURATION)},
+                      JWT_SECRET, algorithm='HS256')
+
+def _reporte_token_valido(tok):
+    if not tok:
+        return False
+    try:
+        payload = jwt.decode(tok, JWT_SECRET, algorithms=['HS256'], options={'require': ['exp']})
+        return payload.get('type') == 'cv_reporte'
+    except Exception:
+        return False
 
 # ── Cloudinary ────────────────────────────────────────────────
 CLOUDINARY_CLOUD_NAME = os.environ.get('CLOUDINARY_CLOUD_NAME', '')
@@ -180,18 +228,12 @@ def reportes():
     """Reporte protegido con solo contraseña (sin usuario)."""
     from flask import make_response
     tok = request.cookies.get('cv_reporte_session', '')
-    now = _time.time()
-    # Limpiar sesiones expiradas
-    expiradas = [t for t, s in reporte_sessions.items() if s['expires'] < now]
-    for t in expiradas:
-        del reporte_sessions[t]
-    sesion = reporte_sessions.get(tok)
+    sesion = _reporte_token_valido(tok)
 
     if request.method == 'POST':
         pwd = request.form.get('password', '').strip()
         if pwd == REPORTE_PASSWORD:
-            tok = secrets.token_hex(32)
-            reporte_sessions[tok] = {'expires': now + REPORTE_SESSION_DURATION}
+            tok = _reporte_token_crear()
             with open(os.path.join(os.path.dirname(__file__), 'reportes.html'), encoding='utf-8') as f:
                 html = f.read()
             resp = make_response(html)
@@ -593,8 +635,7 @@ def enviar():
         try: os.unlink(docx_respaldo)
         except: pass
 
-    t = threading.Thread(target=worker, args=(job_id, data, [], fotos, modelo, session_id), daemon=True)
-    t.start()
+    _lanzar_worker(job_id, data, [], fotos, modelo, session_id)
 
     return jsonify({'jobId': job_id, 'nombre': data['nombre'], 'modelo': modelo, 'session_id': session_id})
 
@@ -623,8 +664,7 @@ def upload():
     jobs[job_id] = {'status': 'working', 'msg': 'Iniciando generacion del plan...'}
 
     modelo = request.form.get('modelo', 'claude')
-    t = threading.Thread(target=worker, args=(job_id, data, faltantes, [], modelo), daemon=True)
-    t.start()
+    _lanzar_worker(job_id, data, faltantes, [], modelo)
 
     return jsonify({'jobId': job_id, 'nombre': data['nombre'], 'modelo': modelo})
 
@@ -1885,8 +1925,7 @@ def api_recuperar_password():
     if email not in usuarios:
         # No revelar si el email existe o no
         return jsonify({'ok': True})
-    tok = secrets.token_urlsafe(32)
-    reset_tokens[tok] = {'email': email, 'expires': _time.time() + RESET_DURATION}
+    tok = _reset_token_crear(email, usuarios[email].get('hash'))
     base_url = os.environ.get('BASE_URL', 'https://metodo.centrocarvajal.com')
     link = f'{base_url}/reset-password?token={tok}'
     cuerpo = (
@@ -1920,16 +1959,14 @@ def api_reset_password():
     pwd  = data.get('password', '').strip()
     if len(pwd) < 8:
         return jsonify({'ok': False, 'error': 'La contraseña debe tener al menos 8 caracteres'}), 400
-    info = reset_tokens.get(tok)
-    if not info or info['expires'] < _time.time():
+    email = _reset_token_email(tok)
+    if not email:
         return jsonify({'ok': False, 'error': 'Link inválido o expirado'}), 400
     usuarios = _cargar_usuarios()
-    email = info['email']
     if email not in usuarios:
         return jsonify({'ok': False, 'error': 'Usuario no encontrado'}), 404
     usuarios[email]['hash'] = bcrypt.hashpw(pwd.encode(), bcrypt.gensalt()).decode()
     _guardar_usuarios(usuarios)
-    del reset_tokens[tok]
     print(f'[auth] Password reseteado: {email}')
     return jsonify({'ok': True})
 
@@ -1938,8 +1975,7 @@ def api_reset_password():
 def reset_password_page():
     """Página para restablecer contraseña desde el link del correo."""
     tok = request.args.get('token', '')
-    info = reset_tokens.get(tok)
-    valid = bool(info and info['expires'] >= _time.time())
+    valid = bool(_reset_token_email(tok))
     return f'''<!DOCTYPE html><html lang="es"><head><meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Restablecer contraseña · Centro Carvajal</title>
@@ -2674,6 +2710,38 @@ def generar_docx_cuestionario(data, plan_json=None, analisis_medico=None):
     return docx_path
 
 
+# ── Lanzar la generación del plan ─────────────────────────────
+# WORKER_MODE=process (InMotion): el plan corre en un proceso aparte, en su propia
+# sesión (setsid), para que siga vivo aunque Passenger apague la app por inactividad.
+# Por defecto (Railway): hilo dentro del mismo proceso, como siempre.
+WORKER_MODE = os.environ.get('WORKER_MODE', 'thread').strip().lower()
+
+def _lanzar_worker(job_id, data, faltantes, fotos=None, modelo='claude', session_id=None):
+    if WORKER_MODE == 'process':
+        try:
+            import subprocess, sys
+            base = os.path.dirname(os.path.abspath(__file__))
+            args_path = os.path.join(jobs.carpeta, f'{job_id}.args')
+            with open(args_path, 'w', encoding='utf-8') as f:
+                json.dump({'job_id': job_id, 'data': data, 'faltantes': faltantes,
+                           'fotos': fotos or [], 'modelo': modelo, 'session_id': session_id},
+                          f, ensure_ascii=False, default=str)
+            python = os.environ.get('WORKER_PYTHON') or sys.executable
+            log = open(os.path.join(jobs.carpeta, f'{job_id}.log'), 'ab')
+            subprocess.Popen(
+                [python, os.path.join(base, 'run_job.py'), args_path],
+                cwd=base, stdin=subprocess.DEVNULL, stdout=log, stderr=log,
+                start_new_session=True, close_fds=True,
+            )
+            log.close()
+            print(f'[worker] Job {job_id} lanzado en proceso aparte')
+            return
+        except Exception as e:
+            print(f'[worker] No se pudo lanzar proceso aparte ({e}); se usa hilo')
+    threading.Thread(target=worker, args=(job_id, data, faltantes, fotos, modelo, session_id),
+                     daemon=True).start()
+
+
 def worker(job_id, data, faltantes, fotos=None, modelo='claude', session_id=None):
     try:
         jobs[job_id] = {'status': 'working', 'msg': 'Generando plan con IA (puede tomar 1-2 min)...'}
@@ -2683,6 +2751,11 @@ def worker(job_id, data, faltantes, fotos=None, modelo='claude', session_id=None
         plan_json = generar_plan_ia(data, job_id, modelo=modelo, session_id=session_id)
         if 'error' in plan_json:
             jobs[job_id] = {'status': 'error', 'msg': plan_json['error']}
+            # Avisar al staff: sin este correo la clínica recibe el formulario pero nunca el plan
+            try:
+                _enviar_correo_error_plan(data.get('nombre', 'el paciente'), session_id, plan_json['error'])
+            except Exception as e2:
+                print(f'[worker] Error enviando correo de fallo: {e2}')
             return
 
         jobs[job_id] = {'status': 'working', 'msg': 'Construyendo borrador y plan...'}
@@ -3308,6 +3381,9 @@ Nivel de estres (1-10): {d.get('nivelEstres','No especificado')}
 def _llamar_claude(num, total, system_prompt, user_msg, max_tok=6000):
     MAX_REINTENTOS = 3
     ESPERAS = [10, 25, 45]  # backoff escalonado en segundos para error 529
+    MAX_JSON_REINTENTOS = 2  # si Claude devuelve JSON mal armado, se repite la llamada
+    json_fallos = 0
+    ultimo_error_json = None
 
     for intento in range(MAX_REINTENTOS + 1):
         if intento > 0:
@@ -3381,8 +3457,15 @@ def _llamar_claude(num, total, system_prompt, user_msg, max_tok=6000):
             return result, None
         except Exception as e:
             print(f"[{num}/{total}] JSON invalido: {e} | inicio: {txt[:300]}")
-            return None, f'JSON invalido en llamada {num}: {str(e)[:150]}'
+            ultimo_error_json = f'JSON invalido en llamada {num}: {str(e)[:150]}'
+            if json_fallos < MAX_JSON_REINTENTOS and intento < MAX_REINTENTOS:
+                json_fallos += 1
+                print(f"[{num}/{total}] Repitiendo la llamada por JSON invalido ({json_fallos}/{MAX_JSON_REINTENTOS})")
+                continue
+            return None, ultimo_error_json
 
+    if ultimo_error_json:
+        return None, ultimo_error_json
     return None, f'Llamada {num} falló tras {MAX_REINTENTOS} reintentos (overloaded)'
 
 
@@ -4948,12 +5031,7 @@ def api_regenerar(session_id):
     job_id = uuid.uuid4().hex[:16]
     jobs[job_id] = {'status': 'working', 'msg': 'Iniciando regeneración del plan...'}
     modelo = request.get_json(silent=True, force=True).get('modelo', 'claude') if request.data else 'claude'
-    t = threading.Thread(
-        target=worker,
-        args=(job_id, datos_sesion, [], [], modelo, session_id),
-        daemon=True
-    )
-    t.start()
+    _lanzar_worker(job_id, datos_sesion, [], [], modelo, session_id)
     print(f'[regenerar] Job {job_id} lanzado para sesión {session_id} por {sesion["email"]}')
     return jsonify({'ok': True, 'jobId': job_id, 'nombre': datos_sesion.get('nombre', '')})
 
@@ -5128,7 +5206,7 @@ function iniciarGeneracion() {
 function pollPlan() {
   pollInterval = setInterval(async () => {
     try {
-      const r = await fetch('/status?job=' + jobId);
+      const r = await fetch('/status?job='+jobId+'&t='+Date.now(),{cache:'no-store'});
       const d = await r.json();
       actualizarPasos(d.msg || '');
       if (d.status === 'done') {

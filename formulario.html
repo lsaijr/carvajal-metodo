@@ -1641,7 +1641,7 @@ function pollStatus(jobId){
 
   const poll=setInterval(async()=>{
     try{
-      const r=await fetch('/status?job='+jobId);
+      const r=await fetch('/status?job='+jobId+'&t='+Date.now(),{cache:'no-store'});
       const data=await r.json();
       if(data.status==='working'){
         if(data.msg){
