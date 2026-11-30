@@ -723,3 +723,9 @@ Se montó la app en InMotion (`~/metodo-app`, Python 3.12, `passenger_wsgi.py`, 
 - `formulario-produccion.html` (el que sirve /formulario): tipo de documento (cédula / carné de residente / pasaporte), número y país del pasaporte; cédula validada (8-123-456, E-, N-, PE-, AV, PI) con aviso que se puede confirmar. Nuevo consentimiento "Tratamiento de mis datos" (Ley 81 de 2019), guardado como fecha en `consentimiento_datos`.
 - Logo roto: las páginas y plantillas usaban centrocarvajal.com/wp-content (404 desde que el front es Next.js); ahora cms.centrocarvajal.com.
 - Nota: `formulario.html` NO es el formulario en vivo; el de producción es `formulario-produccion.html`.
+
+## 2026-11-30 — Respaldo de la base de pacientes
+
+- Servidor: `~/bin/respaldo-metodo.sh` (cron diario 3:15) → `~/backups/metodo/metodo-AAAAMMDD-HHMM.sql.gz`, guarda 30. Credenciales en `~/.metodo-db.cnf` (600). Fallos en `~/backups/metodo/errores.log`.
+- Mac: LaunchAgent `com.centrocarvajal.respaldo-metodo` (lunes 10:00, corre al despertar si la Mac estaba dormida) ejecuta `~/bin/traer-respaldo-metodo.sh` → `~/Backups/InMotion/metodo-db/`, guarda 12. Registro en `traer.log`.
+- Restaurar: `gunzip -c archivo.sql.gz | mysql --defaults-extra-file=~/.metodo-db.cnf n795459_metodo`.
