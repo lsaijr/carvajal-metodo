@@ -714,3 +714,12 @@ Se montó la app en InMotion (`~/metodo-app`, Python 3.12, `passenger_wsgi.py`, 
 - Cron de visita cada 5 min a https://metodo.centrocarvajal.com/.
 - Caché nginx de InMotion: cacheaba `/status` (el formulario se quedaba en "Procesando...") y páginas del panel. Se puso `pass_all: true` y `cache_honor_cc: true` en `~/.imh/nginx/metodocc_*.yml` (respaldo `~/metodo_nginx_backup.yml`). Tardó ~45 min en aplicarse (se aplicó tras `uapi SSL start_autossl_check`); mientras tanto el DNS volvió a Railway.
 - Código: `after_request` manda `Cache-Control: no-store` (salvo /static/) y todas las consultas a `/status` llevan `&t=Date.now()` y `cache:'no-store'`.
+
+## 2026-11-29 — Registro de pacientes en MySQL y documento de identidad
+
+- Base `n795459_metodo` en InMotion (MariaDB 10.11). Credenciales en las variables `DB_HOST/DB_NAME/DB_USER/DB_PASS` de la app (sin ellas, como en Railway, no se guarda nada y todo sigue igual).
+- `db_pacientes.py`: tablas `pacientes`, `documentos`, `evaluaciones` (se crean solas). El worker registra la evaluación al empezar y la actualiza al terminar (listo/error, link del plan). Regenerar desde el panel reutiliza la evaluación de la misma sesión.
+- Asociación: por documento normalizado (tipo + país + número; cédula sin ceros a la izquierda). Documento nuevo con celular/correo de un paciente existente → paciente nuevo con `posible_duplicado_de`. Sin documento → por celular (últimos 8 dígitos) o correo.
+- `formulario-produccion.html` (el que sirve /formulario): tipo de documento (cédula / carné de residente / pasaporte), número y país del pasaporte; cédula validada (8-123-456, E-, N-, PE-, AV, PI) con aviso que se puede confirmar. Nuevo consentimiento "Tratamiento de mis datos" (Ley 81 de 2019), guardado como fecha en `consentimiento_datos`.
+- Logo roto: las páginas y plantillas usaban centrocarvajal.com/wp-content (404 desde que el front es Next.js); ahora cms.centrocarvajal.com.
+- Nota: `formulario.html` NO es el formulario en vivo; el de producción es `formulario-produccion.html`.

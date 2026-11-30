@@ -6,3 +6,4 @@ resend==2.4.0
 cloudinary==1.41.0
 bcrypt==4.2.1
 PyJWT==2.13.0
+PyMySQL>=1.1

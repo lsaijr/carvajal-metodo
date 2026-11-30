@@ -9,6 +9,7 @@ from datetime import date, datetime, timezone, timedelta
 from flask import Flask, request, jsonify, render_template_string, send_from_directory
 import requests as req
 import zipfile, re, html as htmllib
+import db_pacientes
 
 app = Flask(__name__)
 
@@ -2697,6 +2698,7 @@ def generar_docx_cuestionario(data, plan_json=None, analisis_medico=None):
     _fila('declara_cambios',    'Acepto' if len(decl) > 2 and decl[2] else 'No indicado')
     _fila('declara_resultados', 'Acepto' if len(decl) > 3 and decl[3] else 'No indicado')
     _fila('autoriza_contacto',  'Acepto' if len(decl) > 4 and decl[4] else 'No indicado')
+    _fila('autoriza_datos',     'Acepto' if len(decl) > 5 and decl[5] else 'No indicado')
 
     doc.add_paragraph()
     p_pie = doc.add_paragraph(); p_pie.alignment = WD_ALIGN_PARAGRAPH.CENTER
@@ -2745,12 +2747,15 @@ def _lanzar_worker(job_id, data, faltantes, fotos=None, modelo='claude', session
 def worker(job_id, data, faltantes, fotos=None, modelo='claude', session_id=None):
     try:
         jobs[job_id] = {'status': 'working', 'msg': 'Generando plan con IA (puede tomar 1-2 min)...'}
+        db_pacientes.registrar_evaluacion(job_id, data, session_id,
+                                          origen='formulario' if session_id else 'word')
 
         # session_id ya fue guardado en /enviar antes de lanzar el worker.
         # generar_plan_ia lo usará para actualizar el progreso entre pasos.
         plan_json = generar_plan_ia(data, job_id, modelo=modelo, session_id=session_id)
         if 'error' in plan_json:
             jobs[job_id] = {'status': 'error', 'msg': plan_json['error']}
+            db_pacientes.actualizar_evaluacion(job_id, 'error', error=plan_json['error'])
             # Avisar al staff: sin este correo la clínica recibe el formulario pero nunca el plan
             try:
                 _enviar_correo_error_plan(data.get('nombre', 'el paciente'), session_id, plan_json['error'])
@@ -2853,6 +2858,7 @@ def worker(job_id, data, faltantes, fotos=None, modelo='claude', session_id=None
             'borrador_url': borrador_url,
             'faltantes'   : faltantes,
         }
+        db_pacientes.actualizar_evaluacion(job_id, 'listo', plan_url=html_url, borrador_url=borrador_url)
 
         # No se elimina la sesión — expira automáticamente a las 72h (SESION_TTL_HORAS)
         # Esto permite recuperar datos si algo falla en los días siguientes
@@ -2862,6 +2868,7 @@ def worker(job_id, data, faltantes, fotos=None, modelo='claude', session_id=None
         print(f'[worker] EXCEPCION: {e}')
         print(traceback.format_exc())
         jobs[job_id] = {'status': 'error', 'msg': str(e)}
+        db_pacientes.actualizar_evaluacion(job_id, 'error', error=str(e))
         # Enviar correo de error con botón para regenerar desde el panel
         try:
             nombre = data.get('nombre', 'el paciente')
@@ -2973,6 +2980,10 @@ def _mapear_formulario(f):
     return {
         'nombre':              s('nombre'),
         'cedula':              s('cedula'),
+        'docTipo':             s('docTipo'),
+        'docNumero':           s('docNumero'),
+        'docPais':             s('docPais'),
+        'consentimientoDatos': s('consentimientoDatos'),
         'direccion':           s('direccion'),
         'edad':                s('edad'),
         'fechaNacimiento':     s('fechaNacimiento'),
@@ -4069,7 +4080,7 @@ body{padding-top:44px}
   <div class="cover-stripe"></div>
   <div class="cover-accent"></div>
   <div class="cover-top">
-    <img src="https://centrocarvajal.com/wp-content/uploads/2023/05/logo-carvajal-300x147.jpg" class="cover-logo" alt="Centro Carvajal">
+    <img src="https://cms.centrocarvajal.com/wp-content/uploads/2023/05/logo-carvajal-300x147.jpg" class="cover-logo" alt="Centro Carvajal">
     <div class="cover-date-block">
       <div class="cdb-label">Fecha del plan</div>
       <div class="cdb-date" contenteditable="true">{{FECHA}}</div>
@@ -4789,7 +4800,7 @@ def email_formulario_inmediato(d, fotos=None):
     rows = ''.join([
         seccion('Datos personales'),
         row('Nombre',            nombre),
-        row('Cédula',            d.get('cedula','')),
+        row('Documento',         d.get('cedula','')),
         row('Fecha nacimiento',  d.get('fechaNacimiento','')),
         row('Email',             d.get('email','')),
         row('Teléfono',          d.get('celular','')),

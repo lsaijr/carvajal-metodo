@@ -100,6 +100,8 @@ textarea:focus{border-color:var(--gold)}
 .scale-btn:hover{border-color:var(--gold-light);color:var(--gold)}
 .scale-btn.active{border-color:var(--gold);background:var(--gold);color:white}
 
+.doc-ayuda{font-size:11px;color:var(--muted);margin-top:6px;line-height:1.4}
+#doc-error{color:#c62828;font-size:13px;padding:10px 12px;border:1px solid #f1b5b5;background:#fdf1f1;border-radius:2px}
 .consent-item{display:flex;align-items:flex-start;gap:13px;padding:14px;border:1px solid var(--border);border-radius:2px;margin-bottom:12px;cursor:pointer;transition:border-color .2s}
 .consent-item:hover{border-color:var(--gold-light)}
 .consent-item.checked{border-color:var(--gold);background:rgba(184,147,90,.04)}
@@ -161,7 +163,7 @@ textarea:focus{border-color:var(--gold)}
 </div>
 
 <header>
-  <img src="https://centrocarvajal.com/wp-content/uploads/2023/05/logo-carvajal-300x147.jpg" alt="Clínica Estética Carvajal" class="logo">
+  <img src="https://cms.centrocarvajal.com/wp-content/uploads/2023/05/logo-carvajal-300x147.jpg" alt="Clínica Estética Carvajal" class="logo">
   <h1>Cuestionario de<br>Pre-Atención Estética</h1>
   <p>Completa este formulario antes de tu cita para que podamos personalizar tu atención al máximo.</p>
 </header>
@@ -181,7 +183,20 @@ textarea:focus{border-color:var(--gold)}
   <div class="divider"></div>
   <div class="form-grid">
     <div class="field full"><label class="field-label">Nombre completo <span class="req">*</span></label><input id="f-nombre" type="text" placeholder="Tu nombre y apellidos" maxlength="100"></div>
-    <div class="field" style="display:none"><label class="field-label">Cédula / Pasaporte</label><input id="f-cedula" maxlength="20" type="text" placeholder="Ej. 8-123-456"></div>
+    <div class="field"><label class="field-label">Tipo de documento <span class="req">*</span></label>
+      <select id="f-doc-tipo" onchange="docTipoCambio()">
+        <option value="" disabled selected>Selecciona…</option>
+        <option value="cedula">Cédula panameña</option>
+        <option value="carne_residente">Carné de residente (Migración)</option>
+        <option value="pasaporte">Pasaporte</option>
+      </select>
+    </div>
+    <div class="field"><label class="field-label">Número de documento <span class="req">*</span></label><input id="f-cedula" maxlength="30" type="text" placeholder="Ej. 8-123-456 · E-8-123456 · N-19-1234" autocomplete="off">
+      <div id="doc-ayuda" class="doc-ayuda">Panameños, naturalizados (N-) y residentes permanentes (E-) usan su cédula.</div>
+    </div>
+<datalist id="lista-paises"><option value="Alemania"><option value="Argentina"><option value="Bolivia"><option value="Brasil"><option value="Canadá"><option value="Chile"><option value="China"><option value="Colombia"><option value="Corea del Sur"><option value="Costa Rica"><option value="Cuba"><option value="Ecuador"><option value="El Salvador"><option value="España"><option value="Estados Unidos"><option value="Francia"><option value="Guatemala"><option value="Haití"><option value="Honduras"><option value="India"><option value="Israel"><option value="Italia"><option value="Jamaica"><option value="Japón"><option value="Líbano"><option value="México"><option value="Nicaragua"><option value="Países Bajos"><option value="Perú"><option value="Portugal"><option value="Puerto Rico"><option value="Reino Unido"><option value="República Dominicana"><option value="Rusia"><option value="Suiza"><option value="Taiwán"><option value="Trinidad y Tobago"><option value="Ucrania"><option value="Uruguay"><option value="Venezuela"></datalist>
+    <div class="field" id="doc-pais-wrap" style="display:none"><label class="field-label">País que emitió el pasaporte <span class="req">*</span></label><input id="f-doc-pais" maxlength="60" type="text" placeholder="Ej. Colombia" list="lista-paises" autocomplete="off"></div>
+    <div class="field full" id="doc-error" style="display:none"></div>
     <div class="field full" style="display:none"><label class="field-label">Dirección de residencia</label><input id="f-direccion" maxlength="150" type="text" placeholder="Ej. Calle 50, Miraflores, Panamá"></div>
 
     <div class="field" style="display:none"><label class="field-label">Edad</label><input id="f-edad" type="number" placeholder="Ej. 32" min="1" max="120"></div>
@@ -978,6 +993,7 @@ textarea:focus{border-color:var(--gold)}
   <label class="consent-item"><input type="checkbox"><div class="consent-check"></div><div class="consent-text"><strong>Compromiso de informar cambios <span style="color:var(--gold)">*</span></strong><span>Me comprometo a informar al profesional sobre cualquier cambio en mi estado de salud.</span></div></label>
   <label class="consent-item"><input type="checkbox"><div class="consent-check"></div><div class="consent-text"><strong>Personalización de tratamientos <span style="color:var(--gold)">*</span></strong><span>Entiendo que los tratamientos estéticos se personalizan según cada paciente y que los resultados pueden variar.</span></div></label>
   <label class="consent-item"><input type="checkbox"><div class="consent-check"></div><div class="consent-text"><strong>Autorización de contacto <span style="color:var(--gold)">*</span></strong><span>Autorizo a la clínica a contactarme para seguimiento y recordatorios de citas.</span></div></label>
+  <label class="consent-item"><input type="checkbox" id="consent-datos"><div class="consent-check"></div><div class="consent-text"><strong>Tratamiento de mis datos <span style="color:var(--gold)">*</span></strong><span>Autorizo a la clínica a guardar mis datos personales y de salud en su registro de pacientes, solo para mi atención y seguimiento, conforme a la Ley 81 de 2019 de Panamá. Puedo pedir acceso, corrección o eliminación de mis datos cuando lo desee.</span></div></label>
   <div class="form-grid" style="margin-top:24px">
     <div class="field"><label class="field-label">Fecha de envío <span class="req">*</span></label><input type="date" id="fecha-envio"></div>
   </div>
@@ -1097,7 +1113,66 @@ function goToStep(n){
   window.scrollTo({top:0,behavior:'smooth'});
 }
 
+
+// ── Documento de identidad ─────────────────────────────────
+const DOC_INFO={
+  cedula:{ph:'Ej. 8-123-456 · E-8-123456 · N-19-1234',ayuda:'Panameños, naturalizados (N-) y residentes permanentes (E-) usan su cédula.'},
+  carne_residente:{ph:'Número del carné de Migración',ayuda:'Para residentes que aún no tienen cédula de extranjero (E-).'},
+  pasaporte:{ph:'Número del pasaporte',ayuda:'Para visitantes y extranjeros sin residencia en Panamá.'}
+};
+let _docAvisoMostrado='';
+function docTipoCambio(){
+  const t=document.getElementById('f-doc-tipo').value;
+  const info=DOC_INFO[t]||DOC_INFO.cedula;
+  document.getElementById('f-cedula').placeholder=info.ph;
+  document.getElementById('doc-ayuda').textContent=info.ayuda;
+  document.getElementById('doc-pais-wrap').style.display=(t==='pasaporte')?'':'none';
+  docError('');
+}
+function docNumeroLimpio(){
+  const t=(document.getElementById('f-doc-tipo')||{}).value||'';
+  let n=((document.getElementById('f-cedula')||{}).value||'').toUpperCase().trim();
+  if(t==='cedula'){n=n.replace(/[\s._\/-]+/g,'-').replace(/[^A-Z0-9-]/g,'').replace(/^-+|-+$/g,'');}
+  else{n=n.replace(/\s+/g,'');}
+  return n;
+}
+function docTexto(){
+  const t=(document.getElementById('f-doc-tipo')||{}).value||'';
+  const n=docNumeroLimpio();
+  if(!n)return '';
+  if(t==='pasaporte'){const p=((document.getElementById('f-doc-pais')||{}).value||'').trim();return 'Pasaporte '+(p?'('+p+') ':'')+n;}
+  if(t==='carne_residente')return 'Carné de residente '+n;
+  return n;
+}
+function docError(msg){
+  const el=document.getElementById('doc-error');
+  if(!el)return;
+  el.textContent=msg;el.style.display=msg?'':'none';
+  if(msg)el.scrollIntoView({behavior:'smooth',block:'center'});
+}
+// Formatos de cédula: 8-123-456, E-8-123456, N-19-1234, PE-12-345, 8AV-12-345, 1PI-12-345
+const RE_CEDULA=/^(PE|E|N|\d{1,2}(AV|PI)?)-\d{1,5}-\d{1,6}$/;
+// Devuelve '' si está bien o el mensaje de error. Un formato de cédula raro se avisa una vez
+// y pasa si la persona lo confirma tocando Siguiente otra vez.
+function docProblema(){
+  const t=(document.getElementById('f-doc-tipo')||{}).value||'';
+  const n=docNumeroLimpio();
+  if(!t)return 'Por favor selecciona el tipo de documento.';
+  if(!n)return 'Por favor escribe el número de tu documento.';
+  if(t==='pasaporte'&&!((document.getElementById('f-doc-pais')||{}).value||'').trim())return 'Por favor escribe el país que emitió tu pasaporte.';
+  if(t==='cedula'&&!RE_CEDULA.test(n)&&_docAvisoMostrado!==n){_docAvisoMostrado=n;return 'Revisa tu cédula: el formato usual es 8-123-456, E-8-123456 o N-19-1234. Si está bien escrita, toca Siguiente otra vez.';}
+  if(t!=='cedula'&&n.replace(/[^A-Z0-9]/g,'').length<4)return 'El número de documento parece incompleto.';
+  return '';
+}
+function validarDocumento(mostrar){
+  const m=docProblema();
+  if(mostrar)docError(m);
+  if(!m&&(document.getElementById('f-doc-tipo')||{}).value==='cedula')document.getElementById('f-cedula').value=docNumeroLimpio();
+  return !m;
+}
+
 function changeStep(dir){
+  if(dir===1&&realStepId(current)==='step-1'&&!validarDocumento(true))return;
   if(dir===1&&current===total){submitForm();return;}
   if(dir===1&&current>=1){guardarSesion();} // guardar al avanzar, no al retroceder
   goToStep(current+dir);
@@ -1328,7 +1403,11 @@ function collectData(){
   return {
     // Identificación
     nombre:         document.getElementById('f-nombre').value||'',
-    cedula:         document.getElementById('f-cedula')?document.getElementById('f-cedula').value||'':'',
+    cedula:         docTexto(),
+    docTipo:        (document.getElementById('f-doc-tipo')||{}).value||'',
+    docNumero:      docNumeroLimpio(),
+    docPais:        ((document.getElementById('f-doc-tipo')||{}).value==='pasaporte') ? ((document.getElementById('f-doc-pais')||{}).value||'').trim() : 'Panamá',
+    consentimientoDatos: (document.getElementById('consent-datos')||{}).checked ? 'si' : '',
     direccion:      document.getElementById('f-direccion')?document.getElementById('f-direccion').value||'':'',
     edad:           (function(){
                       const manual=document.getElementById('f-edad').value||'';
@@ -1468,6 +1547,10 @@ function validarCamposObligatorios(){
   // Paso 1: Datos Personales
   if(!document.getElementById('f-nombre').value.trim())
     return err('Por favor indica tu nombre completo.', 'step-1', document.getElementById('f-nombre'));
+  {
+    const m = docProblema();
+    if(m){ docError(m); return err(m, 'step-1', document.getElementById('f-cedula')); }
+  }
   if(!selectRespondido('f-sexo'))
     return err('Por favor indica tu sexo.', 'step-1', null);
   // Fecha de nacimiento ya se valida más abajo en submitForm() con su propio check.

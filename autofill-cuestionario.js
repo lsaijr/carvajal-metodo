@@ -152,7 +152,7 @@
 
     // === PASO 1 ===
     setVal('f-nombre', data.nombre);
-    setVal('f-cedula', data.cedula);
+    setVal('f-doc-tipo', 'cedula'); setVal('f-cedula', data.cedula);
     setVal('f-direccion', data.direccion);
     setVal('f-edad', data.edad);
     setVal('f-fechanac', data.fechanac);
